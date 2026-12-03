@@ -77,6 +77,20 @@ psql_q "select c.id||' | '||c.name||' | logo: '||
   || warn "could not query companies"
 log "(if MISSING: Settings > General Settings > Companies > Update Info > upload logo)"
 
+# ---------------------------------------------------------------- 2b. odoo.conf
+if [[ -n "$CONF" ]]; then
+  if grep -Eq '^[[:space:]]*proxy_mode[[:space:]]*=[[:space:]]*(True|true|1)' "$CONF"; then
+    log "proxy_mode already enabled"
+  else
+    cp -a "$CONF" "$CONF.bak.$(date +%s)"
+    sed -i '/^[[:space:]]*proxy_mode[[:space:]]*=/d' "$CONF"
+    printf '\nproxy_mode = True\n' >> "$CONF"
+    log "enabled proxy_mode in $CONF (backup saved) - needed behind nginx/HTTPS"
+  fi
+else
+  warn "odoo.conf not found under $BASE_DIR - cannot check proxy_mode"
+fi
+
 # ---------------------------------------------------------------- 3. stale assets
 log "clearing cached web assets (forces regeneration)"
 psql_q "delete from ir_attachment where url like '/web/assets/%'" >/dev/null || warn "asset cleanup failed"
@@ -102,19 +116,30 @@ $DC exec -T "$ODOO_SVC" wkhtmltopdf --version 2>&1 | sed 's/^/    /' \
   || warn "wkhtmltopdf not found in container"
 log "  (should say 'with patched qt'; unpatched builds drop headers/footers/images)"
 
-log "fetching company logo from inside the container (what wkhtmltopdf does):"
-$DC exec -T "$ODOO_SVC" python3 - "$INTERNAL_URL" "$DB" <<'PY' || warn "logo fetch failed - see message above"
-import sys, urllib.request
+log "real render test: wkhtmltopdf -> PDF with the company logo (done inside the container)"
+if $DC exec -T "$ODOO_SVC" python3 - "$INTERNAL_URL" "$DB" <<'PY'
+import sys, subprocess, tempfile, os, re, urllib.request
 base, db = sys.argv[1], sys.argv[2]
-url = f"{base}/web/image/res.company/1/logo?db={db}"
+img = f"{base}/web/image/res.company/1/logo?db={db}"
 try:
-    r = urllib.request.urlopen(url, timeout=10)
-    data = r.read()
-    print(f"    {url} -> HTTP {r.status}, {r.headers.get('Content-Type')}, {len(data)} bytes")
+    r = urllib.request.urlopen(img, timeout=10)
+    print(f"    logo URL -> HTTP {r.status}, {r.headers.get('Content-Type')}, {len(r.read())} bytes")
 except Exception as e:
-    print(f"    {url} -> FAILED: {e}")
-    sys.exit(1)
+    print(f"    logo URL FAILED: {e}"); sys.exit(2)
+d = tempfile.mkdtemp()
+html, pdf = os.path.join(d, "t.html"), os.path.join(d, "t.pdf")
+open(html, "w").write(f'<html><body><h1>test</h1><img src="{img}" style="width:120px"></body></html>')
+p = subprocess.run(["wkhtmltopdf", "--quiet", "--load-error-handling", "ignore", html, pdf],
+                   capture_output=True, text=True)
+if p.stderr.strip(): print("    wkhtmltopdf:", p.stderr.strip()[:300])
+data = open(pdf, "rb").read() if os.path.exists(pdf) else b""
+ok = bool(re.search(rb"/Subtype\s*/Image", data))
+print(f"    PDF {len(data)} bytes, embedded image: {'YES' if ok else 'NO'}")
+sys.exit(0 if ok else 3)
 PY
+then log "RESULT: images render correctly in PDFs"
+else warn "RESULT: image still not embedded - see messages above (logo URL failure = Odoo/db problem; wkhtmltopdf error = binary/ssl problem)"
+fi
 
 cat <<EOF
 
