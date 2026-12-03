@@ -65,6 +65,12 @@ upsert() {
 upsert "report.url" "$INTERNAL_URL"
 upsert "web.base.url.freeze" "True"   # stop Odoo overwriting web.base.url on login
 log "set report.url=$INTERNAL_URL and web.base.url.freeze=True"
+# HTTP-only setup: make sure the base URL is not https
+CUR_BASE="$(psql_q "select value from ir_config_parameter where key='web.base.url'" || true)"
+if [[ "$CUR_BASE" == https://* ]]; then
+  upsert "web.base.url" "http://${CUR_BASE#https://}"
+  log "web.base.url changed: $CUR_BASE -> http://${CUR_BASE#https://}"
+fi
 
 # ---------------------------------------------------------------- 2. company logo
 log "company logo check:"
