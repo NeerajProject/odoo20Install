@@ -32,7 +32,7 @@ set -Eeuo pipefail
 trap 'echo -e "\033[0;31m[x]\033[0m Failed at line $LINENO" >&2' ERR
 
 #--- EDIT HERE: set your domain and email (or pass them as arguments) --------
-DOMAIN='indogulf.linovatesolutions.com'        # e.g. DOMAIN='erp.example.com'
+DOMAIN='almarouf.linovatesolutions.com'        # e.g. DOMAIN='erp.example.com'
 EMAIL='neerajkrishnan82@gmail.com'         # e.g. EMAIL='admin@example.com'
 #------------------------------------------------------------------------------
 DOMAIN="${1:-${DOMAIN}}"     # command-line argument wins over the value above
